@@ -25,6 +25,9 @@ from .service import (
     resolve_price_usd,
 )
 
+import logging
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "HEADER_CONTENT_TYPE",
     "HEADER_PAYMENT_REQUIRED",

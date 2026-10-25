@@ -58,6 +58,9 @@ from .service import (
 )
 from .store import validate_payment_id
 
+import logging
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/v1/x402", tags=["x402"])
 
 #: Top-level liveness router (mounted by ``create_app`` alongside the x402
@@ -198,10 +201,9 @@ def _amount(payload: dict[str, Any]) -> float | None:
         return None  # True/False are not amounts
     try:
         return float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        logger.warning("silent_failure_amount_1 handler=%s error=%s", "_amount", exc)
         return None
-
-
 def _reject_amount(message: str) -> JSONResponse:
     """400 problem for an invalid/under-minimum client amount on the wire path."""
     return _problem(
@@ -507,10 +509,9 @@ def _int_or_none(value: Any) -> int | None:
     """Best-effort int conversion for optional policy-denial retry-after."""
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        logger.warning("silent_failure_int_or_none_2 handler=%s error=%s", "_int_or_none", exc)
         return None
-
-
 # Audit #61: the payer wallet used for attribution must NEVER come from the
 # client-asserted payload (``payload["payer"]`` is trivially spoofable). It is
 # taken from a TRUSTED PROXY header set only, and only when the deployment

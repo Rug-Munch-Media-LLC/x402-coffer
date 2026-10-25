@@ -29,6 +29,9 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+import logging
+logger = logging.getLogger(__name__)
+
 HEADER_PAYMENT_REQUIRED = "PAYMENT-REQUIRED"
 HEADER_PAYMENT_RESPONSE = "PAYMENT-RESPONSE"
 HEADER_PAYMENT_SIGNATURE = "PAYMENT-SIGNATURE"

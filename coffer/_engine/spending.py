@@ -19,6 +19,9 @@ from collections import OrderedDict, deque
 from dataclasses import dataclass
 from typing import Any
 
+import logging
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class SpendingPolicy:

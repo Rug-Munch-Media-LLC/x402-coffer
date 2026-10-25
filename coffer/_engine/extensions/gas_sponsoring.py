@@ -47,6 +47,8 @@ from coffer._engine.extensions.permit import (
 )
 from coffer._engine.service import VerifyResult, normalize_network_id, register_facilitator
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "EIP2612_KEY",
     "ERC20_APPROVAL_KEY",
@@ -100,11 +102,10 @@ def _chain_id_for(network: str) -> int | None:
     if nid.startswith("eip155:"):
         try:
             return int(nid.split(":", 1)[1])
-        except ValueError:
+        except ValueError as exc:
+            logger.warning("silent_failure_chain_id_for_1 handler=%s error=%s", "_chain_id_for", exc)
             return None
-    return None
-
-
+            return None
 @dataclass
 class GasSponsoringFacilitator:
     """Facilitator-side gas sponsoring with REAL EIP-2612 permit verification.
