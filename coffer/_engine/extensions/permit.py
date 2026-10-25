@@ -28,6 +28,8 @@ import os
 from collections.abc import Callable
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 log = logging.getLogger(__name__)
 
 EIP2612_KEY = "eip2612GasSponsoring"

@@ -18,6 +18,9 @@ from .facilitator_config import (
 from .models import VerifyResult
 from .pricing import asset_to_atomic, normalize_network_id, resolve_asset_entry
 
+import logging
+logger = logging.getLogger(__name__)
+
 # ── Self-hosted EIP-3009 SelfFacilitator ─────────────────────────────────────
 
 

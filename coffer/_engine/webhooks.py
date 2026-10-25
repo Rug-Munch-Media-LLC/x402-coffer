@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
+logger = logging.getLogger(__name__)
+
 log = logging.getLogger(__name__)
 
 MAX_RETRIES = 3

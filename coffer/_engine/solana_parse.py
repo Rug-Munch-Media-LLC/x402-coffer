@@ -12,6 +12,9 @@ from typing import Any
 
 from .solana_constants import SPL_TOKEN_PROGRAM_ID, VERIFIABLE_TYPES
 
+import logging
+logger = logging.getLogger(__name__)
+
 
 def _parse_amount(info: dict[str, Any]) -> tuple[int, int] | None:
     """Extract ``(amount_atomic, decimals)`` from a parsed transferChecked."""

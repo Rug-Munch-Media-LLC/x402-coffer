@@ -8,9 +8,11 @@ Point a metered API at it and stop writing payment code per service.
 
 Canonical: https://git.rugmunch.io/RugMunchMedia/x402-coffer
 
-## Quickstart
+## Run it yourself
 
-Python 3.11+, Redis, an RPC endpoint, and a receiving address.
+**Needs:** Python 3.11+, Redis, an RPC endpoint, and a receiving address you
+control.
+**Minimal env:** `X402_WALLET`, `X402_SELF_FACILITATE`, `REDIS_URL`.
 
 ```bash
 git clone https://git.rugmunch.io/RugMunchMedia/x402-coffer.git
@@ -28,8 +30,23 @@ docker compose up -d
 curl -s localhost:8001/v1/x402/health
 ```
 
-A metered request without a payment header returns 402 with the accepted
-schemes and prices — that is a successful call, not an error.
+That `curl` is the check: it is the same probe the container healthcheck runs, so
+one answer covers the process, the settings and the receipt store.
+
+A metered request without a payment header returns 402 with the accepted schemes
+and prices — that is a successful call, not an error.
+
+## What it needs
+
+| Component | Role | Where it comes from |
+|---|---|---|
+| Redis | receipt store and replay window | your own; without it replay protection is disabled |
+| A payee address | where payments land | you, via `X402_WALLET*` |
+| An RPC endpoint | settlement and verification | your own |
+| An upstream facilitator | optional, if you would rather not self-facilitate | **bring your own**; `X402_SELF_FACILITATE=false` then needs a facilitator URL you trust |
+
+There is no RugMunch account and no call home. Prices and payees are configuration,
+never hardcoded.
 
 ## What it does
 
