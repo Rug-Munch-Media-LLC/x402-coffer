@@ -23,9 +23,12 @@ env:
   PRODUCT_SLUG: "x402-coffer"
 
 jobs:
-  # ── Lint + format check ─────────────────────────────────────
   lint:
     runs-on: docker-x64
+    needs: [build]
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 15
     container:
       image: nikolaik/python-nodejs:python3.11-nodejs20
     steps:
@@ -56,6 +59,10 @@ jobs:
   # ── Type check (mypy) ───────────────────────────────────────
   typecheck:
     runs-on: docker-x64
+    needs: [build]
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 25
     container:
       image: nikolaik/python-nodejs:python3.11-nodejs20
     steps:
@@ -71,6 +78,10 @@ jobs:
   # ── Tests (pytest) + coverage gates ──────────────────────────
   test:
     runs-on: docker-x64
+    needs: [build]
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 25
     container:
       image: nikolaik/python-nodejs:python3.11-nodejs20
     services:
@@ -140,7 +151,11 @@ jobs:
   # Per-repo setup: pyproject [tool.mutmut] source_paths + baseline file.
   mutation:
     name: Mutation testing (mutmut)
+    needs: [build]
     runs-on: docker-x64
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 25
     container:
       image: nikolaik/python-nodejs:python3.11-nodejs20
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -180,6 +195,10 @@ jobs:
   # ── Security ────────────────────────────────────────────────
   security:
     runs-on: docker-x64
+    needs: [build]
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 15
     container:
       image: nikolaik/python-nodejs:python3.11-nodejs20
     steps:
@@ -208,6 +227,10 @@ jobs:
   # ── Supply chain & boundaries (2026-08-21 hardening) ────────
   supply-chain:
     runs-on: docker-x64
+    needs: [build]
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 25
     container:
       image: nikolaik/python-nodejs:python3.11-nodejs20
     steps:
@@ -232,6 +255,9 @@ jobs:
   nightly-deep-scan:
     if: github.event_name == 'schedule'
     runs-on: docker-x64
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 60
     container:
       image: nikolaik/python-nodejs:python3.11-nodejs20
     steps:
@@ -251,6 +277,9 @@ jobs:
   # ── Link checking ──────────────────────────────────────────
   links:
     runs-on: docker-x64
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 15
     container:
       # node image: checkout@v4 is a node20 action (alpine had no node).
       image: node:22-bookworm-slim
@@ -278,7 +307,10 @@ jobs:
   # ── Build + SBOM + Sigstore ─────────────────────────────────
   build:
     runs-on: docker-x64
-    needs: [lint, typecheck, test, security]
+    needs: [lint, security, test, typecheck]
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 25
     container:
       image: node:22-bookworm
       # NO docker.sock. A job holding the host socket is root-equivalent (it can
@@ -337,6 +369,10 @@ jobs:
 
   semgrep:
     runs-on: docker-x64
+    needs: [build]
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 25
     container:
       image: nikolaik/python-nodejs:python3.11-nodejs20
     steps:
@@ -380,6 +416,9 @@ jobs:
   # warning/info findings (pip pinning, JSON CMD) are advisory.
   docker-lint:
     runs-on: docker-x64
+    # Bounded on purpose — an uncapped job waits on the runner default,
+    # which is how a hung worker reads as a 20-minute suite (2026-11-18).
+    timeout-minutes: 25
     container:
       # node image: checkout@v4 is a node20 action (hadolint image had no node).
       image: node:22-bookworm-slim
@@ -399,3 +438,5 @@ jobs:
 #   ✓ security
 #   ✓ semgrep
 #   ✓ docker-lint
+
+  # ── Lint + format check ─────────────────────────────────────
