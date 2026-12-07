@@ -25,7 +25,6 @@ env:
 jobs:
   lint:
     runs-on: docker-x64
-    needs: [build]
     # Bounded on purpose — an uncapped job waits on the runner default,
     # which is how a hung worker reads as a 20-minute suite (2026-11-18).
     timeout-minutes: 15
@@ -59,7 +58,6 @@ jobs:
   # ── Type check (mypy) ───────────────────────────────────────
   typecheck:
     runs-on: docker-x64
-    needs: [build]
     # Bounded on purpose — an uncapped job waits on the runner default,
     # which is how a hung worker reads as a 20-minute suite (2026-11-18).
     timeout-minutes: 25
@@ -78,7 +76,6 @@ jobs:
   # ── Tests (pytest) + coverage gates ──────────────────────────
   test:
     runs-on: docker-x64
-    needs: [build]
     # Bounded on purpose — an uncapped job waits on the runner default,
     # which is how a hung worker reads as a 20-minute suite (2026-11-18).
     timeout-minutes: 25
@@ -151,7 +148,6 @@ jobs:
   # Per-repo setup: pyproject [tool.mutmut] source_paths + baseline file.
   mutation:
     name: Mutation testing (mutmut)
-    needs: [build]
     runs-on: docker-x64
     # Bounded on purpose — an uncapped job waits on the runner default,
     # which is how a hung worker reads as a 20-minute suite (2026-11-18).
@@ -195,7 +191,6 @@ jobs:
   # ── Security ────────────────────────────────────────────────
   security:
     runs-on: docker-x64
-    needs: [build]
     # Bounded on purpose — an uncapped job waits on the runner default,
     # which is how a hung worker reads as a 20-minute suite (2026-11-18).
     timeout-minutes: 15
@@ -227,7 +222,6 @@ jobs:
   # ── Supply chain & boundaries (2026-08-21 hardening) ────────
   supply-chain:
     runs-on: docker-x64
-    needs: [build]
     # Bounded on purpose — an uncapped job waits on the runner default,
     # which is how a hung worker reads as a 20-minute suite (2026-11-18).
     timeout-minutes: 25
