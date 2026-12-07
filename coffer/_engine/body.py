@@ -172,20 +172,8 @@ def _advertisable(network: str) -> bool:
     return caip2 in EIP7702_RPC
 
 
-def build_multi_asset_accepts(
-    operation: str,
-    resource: str = "",
-    description: str = "",
-) -> list[dict[str, Any]]:
-    """Multi-asset ``accepts[]`` covering every quotable (network, asset).
-
-    Only networks with a configured receiving wallet are advertised, and only
-    assets that can be quoted + verified honestly (mirrors x402-py
-    ``build_multi_asset_accepts`` skip rules). An EVM network with no EIP-7702
-    RPC entry is skipped too — an unverifiable option is never offered (F5).
-    """
-    if not description:
-        description = _operation_description(operation)
+def _collect_accepts(operation: str, resource: str, description: str) -> list[dict[str, Any]]:
+    """Every quotable, advertisable (network, asset) option for ``operation``."""
     accepts: list[dict[str, Any]] = []
     for caip2, assets in SUPPORTED_ASSETS.items():
         if not _pay_to_address(caip2):
@@ -205,18 +193,40 @@ def build_multi_asset_accepts(
             )
             if option is not None:
                 accepts.append(option)
+    return accepts
+
+
+def _fallback_accepts(operation: str, resource: str, description: str) -> list[dict[str, Any]]:
+    """The single Base/USDC option used when nothing else is advertisable."""
+    base = normalize_network_id("base")
+    fallback = _option(
+        operation=operation,
+        resource=resource,
+        description=description,
+        caip2=base,
+        asset="USDC",
+        entry=SUPPORTED_ASSETS[base]["USDC"],
+    )
+    return [fallback] if fallback is not None else []
+
+
+def build_multi_asset_accepts(
+    operation: str,
+    resource: str = "",
+    description: str = "",
+) -> list[dict[str, Any]]:
+    """Multi-asset ``accepts[]`` covering every quotable (network, asset).
+
+    Only networks with a configured receiving wallet are advertised, and only
+    assets that can be quoted + verified honestly (mirrors x402-py
+    ``build_multi_asset_accepts`` skip rules). An EVM network with no EIP-7702
+    RPC entry is skipped too — an unverifiable option is never offered (F5).
+    """
+    if not description:
+        description = _operation_description(operation)
+    accepts = _collect_accepts(operation, resource, description)
     if not accepts:
-        base = normalize_network_id("base")
-        fallback = _option(
-            operation=operation,
-            resource=resource,
-            description=description,
-            caip2=base,
-            asset="USDC",
-            entry=SUPPORTED_ASSETS[base]["USDC"],
-        )
-        if fallback is not None:
-            accepts.append(fallback)
+        accepts = _fallback_accepts(operation, resource, description)
     return accepts
 
 

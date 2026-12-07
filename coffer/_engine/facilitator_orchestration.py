@@ -9,6 +9,7 @@ import logging
 import math
 import random
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,7 @@ from .facilitator_evm import (
     settle_self_hosted_evm,
     verify_self_hosted_evm,
 )
+from .payment_claim import PaymentClaim
 from .pricing import (
     asset_to_atomic,
     network_family,
@@ -143,27 +145,23 @@ def _enforce_policies(
 # ── verify ────────────────────────────────────────────────────────────────────
 
 
-async def verify(
-    router: FacilitatorRouter,
-    payment_id: str,
-    tx_hash: str,
-    network: str,
-    asset: str,
-    amount_usd: float,
-    caller_key: str = "",
-    payer: str = "",
-    intent_signature: str = "",
-) -> dict[str, Any]:
+async def verify(router: FacilitatorRouter, claim: PaymentClaim) -> dict[str, Any]:
     """Verify a payment with the best available facilitator.
 
     Returns ``{"verified", "reason", "settlement", "facilitator", ...}``.
     Replay-protected: a successfully-verified tx_hash is burned (SETNX,
-    24h TTL) and cannot be reused. When ``caller_key`` is supplied the
+    24h TTL) and cannot be reused. When ``claim.caller_key`` is supplied the
     RateLimiter + SpendingPolicy are enforced before any dispatch (policy
-    denials return ``http_status`` 429 + ``retry_after``). ``payer`` +
-    ``intent_signature`` bind the claim to the on-chain sender on the
+    denials return ``http_status`` 429 + ``retry_after``). ``claim.payer`` +
+    ``claim.intent_signature`` bind the claim to the on-chain sender on the
     EIP-7702 path (F4).
     """
+    payment_id = claim.payment_id
+    tx_hash = claim.tx_hash
+    network = claim.network
+    asset = claim.asset
+    amount_usd = claim.amount_usd
+    caller_key = claim.caller_key
     network_id = normalize_network_id(network)
 
     # RateLimiter / SpendingPolicy (previously dead code) — enforced per
@@ -237,16 +235,7 @@ async def verify(
 
     # Self-hosted / custom impl path (default).
     if router.self_hosted or router._impl_for(network_id) is not None:
-        result = await _verify_self_hosted(
-            router,
-            payment_id,
-            tx_hash,
-            network_id,
-            asset,
-            amount_usd,
-            payer=payer,
-            intent_signature=intent_signature,
-        )
+        result = await _verify_self_hosted(router, replace(claim, network=network_id))
         if result.get("verified"):
             ok, reason = await router._enforce_replay(tx_hash, network_id)
             if not ok:
@@ -285,36 +274,20 @@ async def verify(
     return verified_result
 
 
-async def _verify_self_hosted(
-    router: FacilitatorRouter,
-    payment_id: str,
-    tx_hash: str,
-    network_id: str,
-    asset: str,
-    amount_usd: float,
-    payer: str = "",
-    intent_signature: str = "",
-) -> dict[str, Any]:
+async def _verify_self_hosted(router: FacilitatorRouter, claim: PaymentClaim) -> dict[str, Any]:
     """Dispatch self-hosted verify to the chain-family module."""
-    if is_evm_network(network_id):
-        return await verify_self_hosted_evm(
-            router,
-            payment_id,
-            tx_hash,
-            network_id,
-            asset,
-            amount_usd,
-            payer=payer,
-            intent_signature=intent_signature,
+    if is_evm_network(claim.network):
+        return await verify_self_hosted_evm(router, claim)
+    if network_family(claim.network) == "solana":
+        return await verify_solana_payment(
+            claim.payment_id, claim.tx_hash, claim.network, claim.asset, claim.amount_usd
         )
-    if network_family(network_id) == "solana":
-        return await verify_solana_payment(payment_id, tx_hash, network_id, asset, amount_usd)
     return {
         "verified": False,
         "reason": "self-hosted verify unavailable for this chain family",
         "settlement": None,
         "facilitator": "self-hosted",
-        "network": network_id,
+        "network": claim.network,
     }
 
 

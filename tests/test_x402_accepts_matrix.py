@@ -43,6 +43,36 @@ def _offered_prices() -> dict[str, Any]:
     return {(e["network"], e["asset"]): e for e in build_multi_asset_accepts(MATRIX_OP)}
 
 
+def _expected_atomic(caip2: str, asset: str) -> int | None:
+    """The server-authoritative atomic price, or None when unquotable."""
+    from coffer._engine.service import asset_to_atomic, resolve_price_usd
+
+    try:
+        return asset_to_atomic(resolve_price_usd(MATRIX_OP, caip2, asset), asset, caip2)
+    except ValueError:
+        return None
+
+
+def _assert_option_matches_server_price(
+    entry: dict[str, Any], *, caip2: str, asset: str, pay_to: str, expected: int
+) -> None:
+    """Every structural + pricing assertion for one advertised option."""
+    # (a) CAIP-2 network id (never a bare "base").
+    assert entry["network"] == caip2 == normalize_caip2_network(entry["network"])
+    # (b) atomic string amount on the wire, never a float.
+    assert isinstance(entry["maxAmountRequired"], str)
+    assert entry["maxAmountRequired"].isdigit()
+    # (c) a real receiving address (the configured wallet), with pay-to for THIS chain.
+    assert entry["payToAddress"].strip() == pay_to
+    assert entry["payToAddress"] != "coffer-unconfigured-wallet"
+    # (d) correct asset symbol.
+    assert entry["asset"] == asset
+    # (e) PRICING AUTHORITY: the quoted atomic max MUST equal the server-price.
+    assert int(entry["maxAmountRequired"]) == expected, (
+        f"{caip2}/{asset} mispriced: advertised {entry['maxAmountRequired']} != server {expected}"
+    )
+
+
 @pytest.mark.parametrize("row", flatten_supported_assets(), ids=lambda r: f"{r['network']}-{r['asset']}")
 def test_every_supported_asset_yields_valid_or_honestly_absent_option(row: dict[str, Any]) -> None:
     """Every advertised (network, asset) yields a valid option; an unconfigured
@@ -50,8 +80,6 @@ def test_every_supported_asset_yields_valid_or_honestly_absent_option(row: dict[
     from coffer._engine.service import (
         X402_NETWORK_WALLETS,
         X402_WALLET,
-        asset_to_atomic,
-        resolve_price_usd,
     )
 
     caip2 = row["network"]
@@ -63,10 +91,7 @@ def test_every_supported_asset_yields_valid_or_honestly_absent_option(row: dict[
 
     # Is (network, asset) actually quotable/verifiable? If the price/verifier
     # layer cannot serve it, the honest surface must NOT advertise a broken row.
-    try:
-        expected = asset_to_atomic(resolve_price_usd(MATRIX_OP, caip2, asset), asset, caip2)
-    except ValueError:
-        expected = None
+    expected = _expected_atomic(caip2, asset)
 
     entry = _offered_prices().get((caip2, asset))
     # F5: an EVM network with no EIP-7702 RPC entry has no verification path,
@@ -86,20 +111,7 @@ def test_every_supported_asset_yields_valid_or_honestly_absent_option(row: dict[
         f" omitted it (misconfigured chain quietly unadvertised)"
     )
 
-    # (a) CAIP-2 network id (never a bare "base").
-    assert entry["network"] == caip2 == normalize_caip2_network(entry["network"])
-    # (b) atomic string amount on the wire, never a float.
-    assert isinstance(entry["maxAmountRequired"], str)
-    assert entry["maxAmountRequired"].isdigit()
-    # (c) a real receiving address (the configured wallet), with pay-to for THIS chain.
-    assert entry["payToAddress"].strip() == pay_to
-    assert entry["payToAddress"] != "coffer-unconfigured-wallet"
-    # (d) correct asset symbol.
-    assert entry["asset"] == asset
-    # (e) PRICING AUTHORITY: the quoted atomic max MUST equal the server-price.
-    assert int(entry["maxAmountRequired"]) == expected, (
-        f"{caip2}/{asset} mispriced: advertised {entry['maxAmountRequired']} != server {expected}"
-    )
+    _assert_option_matches_server_price(entry, caip2=caip2, asset=asset, pay_to=pay_to, expected=expected)
 
 
 def test_accepts_surface_nonempty_and_every_option_spec_valid() -> None:

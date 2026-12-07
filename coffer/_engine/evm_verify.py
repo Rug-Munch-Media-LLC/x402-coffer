@@ -128,6 +128,47 @@ def _eip7702_matches(tx: dict[str, Any], network: str, asset: str, amount_usd: f
     return False, f"asset {asset} not self-verifiable via EIP-7702 on {network}"
 
 
+async def _eip7702_attempt(
+    rpc: str, tx_hash: str, network_id: str, asset: str, amount_usd: float
+) -> dict[str, Any]:
+    """One RPC attempt: fetch the receipt + tx and assert the payment matched."""
+    async with httpx.AsyncClient(timeout=X402_TIMEOUT_SECONDS) as client:
+        receipt = await _rpc_call(client, rpc, "eth_getTransactionReceipt", [tx_hash])
+        if not receipt or receipt.get("status") != "0x1":
+            return {
+                "verified": False,
+                "reason": "EIP-7702 receipt not found or tx failed",
+                "settlement": receipt or None,
+                "facilitator": "eip-7702",
+            }
+        tx = await _rpc_call(client, rpc, "eth_getTransactionByHash", [tx_hash])
+        if not tx:
+            return {
+                "verified": False,
+                "reason": "EIP-7702 tx not found",
+                "settlement": receipt,
+                "facilitator": "eip-7702",
+            }
+        ok, reason = _eip7702_matches(tx, network_id, asset, amount_usd)
+        if not ok:
+            return {
+                "verified": False,
+                "reason": f"EIP-7702 payment mismatch: {reason}",
+                "settlement": receipt,
+                "facilitator": "eip-7702",
+            }
+        return {
+            "verified": True,
+            "reason": "",
+            "settlement": receipt,
+            "facilitator": "eip-7702",
+            # The receipt proves money moved; it says nothing about WHO
+            # is claiming it. The caller binds the claim to this sender
+            # (F4: tx.from must equal the intent-signed payer).
+            "payer": str(tx.get("from") or ""),
+        }
+
+
 async def _eip7702_verify(tx_hash: str, network: str, asset: str, amount_usd: float) -> dict[str, Any]:
     """Poll RPC for the tx receipt, then assert it paid OUR wallet >= price."""
     network_id = normalize_network_id(network)
@@ -142,41 +183,7 @@ async def _eip7702_verify(tx_hash: str, network: str, asset: str, amount_usd: fl
     last_error: Exception | None = None
     for rpc in rpc_chain:
         try:
-            async with httpx.AsyncClient(timeout=X402_TIMEOUT_SECONDS) as client:
-                receipt = await _rpc_call(client, rpc, "eth_getTransactionReceipt", [tx_hash])
-                if not receipt or receipt.get("status") != "0x1":
-                    return {
-                        "verified": False,
-                        "reason": "EIP-7702 receipt not found or tx failed",
-                        "settlement": receipt or None,
-                        "facilitator": "eip-7702",
-                    }
-                tx = await _rpc_call(client, rpc, "eth_getTransactionByHash", [tx_hash])
-                if not tx:
-                    return {
-                        "verified": False,
-                        "reason": "EIP-7702 tx not found",
-                        "settlement": receipt,
-                        "facilitator": "eip-7702",
-                    }
-                ok, reason = _eip7702_matches(tx, network_id, asset, amount_usd)
-                if not ok:
-                    return {
-                        "verified": False,
-                        "reason": f"EIP-7702 payment mismatch: {reason}",
-                        "settlement": receipt,
-                        "facilitator": "eip-7702",
-                    }
-                return {
-                    "verified": True,
-                    "reason": "",
-                    "settlement": receipt,
-                    "facilitator": "eip-7702",
-                    # The receipt proves money moved; it says nothing about WHO
-                    # is claiming it. The caller binds the claim to this sender
-                    # (F4: tx.from must equal the intent-signed payer).
-                    "payer": str(tx.get("from") or ""),
-                }
+            return await _eip7702_attempt(rpc, tx_hash, network_id, asset, amount_usd)
         except (httpx.HTTPError, httpx.RequestError) as e:
             last_error = e
             continue

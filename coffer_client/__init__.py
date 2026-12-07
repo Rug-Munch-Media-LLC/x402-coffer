@@ -27,7 +27,7 @@ from typing import Any
 
 import httpx
 
-from ._erc20 import decode_option_extra, erc20_asset_decimals
+from ._erc20 import _decode_option_extra, _erc20_asset_decimals
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +36,32 @@ _STABLE_ASSETS = frozenset({"USDC", "USDT"})
 
 #: Placeholder tx hash used to prove the verify body is buildable before paying.
 _PROBE_TX_HASH = "0x" + "00" * 32
+
+
+def _accepts_from_response(resp: httpx.Response) -> list[dict[str, Any]]:
+    """The ``accepts[]`` list from a 402 body, or ``[]`` for a non-JSON body."""
+    try:
+        body = resp.json()
+    except ValueError:
+        body = {}
+    return body.get("accepts") or []
+
+
+def _offer_decimals(asset: str, network: str, extra: dict[str, Any]) -> int | None:
+    """Decimals from the offer's ``extra``, else the canonical ERC-20 table."""
+    decimals = extra.get("decimals")
+    if isinstance(decimals, bool) or not isinstance(decimals, int) or decimals < 0:
+        return _erc20_asset_decimals(asset, network)
+    return decimals
+
+
+def _offer_usd_per_unit(asset: str, extra: dict[str, Any]) -> float | None:
+    """USD-per-unit from the offer's ``extra``, else 1.0 for a known stablecoin."""
+    usd_per_unit = extra.get("usdPerUnit")
+    if isinstance(usd_per_unit, bool) or not isinstance(usd_per_unit, (int, float)):
+        return 1.0 if asset.upper() in _STABLE_ASSETS else None
+    return float(usd_per_unit)
+
 
 __all__ = ["CofferClient", "PaymentDecision"]
 
@@ -148,17 +174,13 @@ class CofferClient:
         """
         network = str(option.get("network", ""))
         asset = str(option.get("asset", ""))
-        extra = decode_option_extra(option)
-        decimals = extra.get("decimals")
-        if isinstance(decimals, bool) or not isinstance(decimals, int) or decimals < 0:
-            decimals = erc20_asset_decimals(asset, network)
-        usd_per_unit = extra.get("usdPerUnit")
-        if isinstance(usd_per_unit, bool) or not isinstance(usd_per_unit, (int, float)):
-            usd_per_unit = 1.0 if asset.upper() in _STABLE_ASSETS else None
-        if decimals is None or usd_per_unit is None or float(usd_per_unit) <= 0:
+        extra = _decode_option_extra(option)
+        decimals = _offer_decimals(asset, network, extra)
+        usd_per_unit = _offer_usd_per_unit(asset, extra)
+        if decimals is None or usd_per_unit is None or usd_per_unit <= 0:
             log.error("coffer_client_unquotable_offer", extra={"asset": asset, "network": network})
             return None
-        amount_usd = (amount_atomic / (10**decimals)) * float(usd_per_unit)
+        amount_usd = (amount_atomic / (10**decimals)) * usd_per_unit
         if not math.isfinite(amount_usd) or amount_usd <= 0:
             log.error("coffer_client_invalid_amount_usd", extra={"amount_usd": amount_usd})
             return None
@@ -233,11 +255,7 @@ class CofferClient:
         signed BEFORE broadcasting. An offer we cannot quote or sign could
         never verify, so it is refused instead — no funds move.
         """
-        try:
-            body = resp.json()
-        except ValueError:
-            body = {}
-        accepts = body.get("accepts") or []
+        accepts = _accepts_from_response(resp)
         option = self._pick_option(accepts)
         if option is None:
             return None
@@ -263,12 +281,7 @@ class CofferClient:
             return _decision(note="no wallet configured")
 
         amount_usd = self._atomic_to_usd(option, amount_atomic)
-        if amount_usd is None or (
-            self._build_verify_payload(
-                network=network, asset=asset, amount_usd=amount_usd, tx_hash=_PROBE_TX_HASH
-            )
-            is None
-        ):
+        if not self._can_build_verify(network, asset, amount_usd):
             return _decision(amount_usd=amount_usd, note="cannot build verify payload")
 
         if self.dry_run:
@@ -278,6 +291,17 @@ class CofferClient:
         if tx_hash is None:
             return _decision(amount_usd=amount_usd, note="broadcast failed")
         return _decision(amount_usd=amount_usd, tx_hash=tx_hash)
+
+    def _can_build_verify(self, network: str, asset: str, amount_usd: float | None) -> bool:
+        """True when the signed verify body can be built for this offer."""
+        if amount_usd is None:
+            return False
+        return (
+            self._build_verify_payload(
+                network=network, asset=asset, amount_usd=amount_usd, tx_hash=_PROBE_TX_HASH
+            )
+            is not None
+        )
 
     def _pick_option(self, accepts: list[dict[str, Any]]) -> dict[str, Any] | None:
         for opt in accepts:
@@ -308,15 +332,15 @@ class CofferClient:
         try:
             from eth_utils.crypto import keccak
 
-            from coffer_client._erc20 import encode_erc20_transfer, erc20_asset_address
+            from coffer_client._erc20 import _encode_erc20_transfer, erc20_asset_address
         except ImportError:
-            from ._erc20 import encode_erc20_transfer, erc20_asset_address  # type: ignore[no-redef]
+            from ._erc20 import _encode_erc20_transfer, erc20_asset_address  # type: ignore[no-redef]
 
         token = erc20_asset_address(asset, self._wallet.network)
         if token is None:
             log.error("coffer_client_unknown_asset", extra={"asset": asset})
             return None
-        data = encode_erc20_transfer(pay_to, amount_atomic)
+        data = _encode_erc20_transfer(pay_to, amount_atomic)
         selector = keccak(b"transfer(address,uint256)")[:4].hex()
         async with httpx.AsyncClient(timeout=30.0) as rpc:
 

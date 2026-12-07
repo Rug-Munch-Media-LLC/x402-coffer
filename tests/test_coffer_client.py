@@ -41,6 +41,24 @@ def _handler(calls: list[str]):
     return handler
 
 
+def _capture_verify_handler(seen: list[dict], sent: list[int]) -> tuple[object, object]:
+    """A transport handler + sender that record the verify body and amount."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/x402/verify":
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={"verified": True, "payment_id": "pid-1"})
+        if request.headers.get("X-Payment-ID"):
+            return httpx.Response(200, json={"ok": True, "paid": True})
+        return _challenge(_offer())
+
+    async def fake_sender(pay_to: str, amount_atomic: int, network: str, asset: str) -> str:
+        sent.append(amount_atomic)
+        return "0x" + "ab" * 32
+
+    return handler, fake_sender
+
+
 @pytest.mark.asyncio
 async def test_auto_pay_flow_402_verify_replay() -> None:
     calls: list[str] = []
@@ -177,18 +195,7 @@ async def test_verify_body_carries_amount_usd_and_a_signed_intent() -> None:
     """$0.01 of USDC (10000 atomic) is sent as ``amount_usd`` — never ``amount``."""
     seen: list[dict] = []
     sent: list[int] = []
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/v1/x402/verify":
-            seen.append(json.loads(request.content))
-            return httpx.Response(200, json={"verified": True, "payment_id": "pid-1"})
-        if request.headers.get("X-Payment-ID"):
-            return httpx.Response(200, json={"ok": True, "paid": True})
-        return _challenge(_offer())
-
-    async def fake_sender(pay_to: str, amount_atomic: int, network: str, asset: str) -> str:
-        sent.append(amount_atomic)
-        return "0x" + "ab" * 32
+    handler, fake_sender = _capture_verify_handler(seen, sent)
 
     client = CofferClient(wallet_key="0x" + "22" * 32, payment_sender=fake_sender)
     client._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))

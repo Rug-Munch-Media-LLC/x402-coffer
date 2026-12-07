@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -50,6 +50,7 @@ from .middleware import (
     payment_required_body,
     payment_required_headers,
 )
+from .payment_claim import VerifyContext
 from .reconciliation import reconcile_invoice
 from .service import (
     REPLAY_HTTP_STATUS,
@@ -233,6 +234,49 @@ def _validate_common_schema(payload: dict[str, Any]) -> JSONResponse | None:
     return None
 
 
+class _VerifyFields(NamedTuple):
+    """The scalars a /verify call needs, pulled out in one validated pass."""
+
+    payment_id: str
+    tx_hash: str
+    network: str
+    asset: str
+    amount_usd: float | None
+    payer: str
+    intent_signature: str
+
+
+def _extract_verify_fields(
+    payload: dict[str, Any],
+) -> tuple[_VerifyFields | None, JSONResponse | None]:
+    """Validate and pull the /verify scalars, first failure wins (original order)."""
+    schema_problem = _validate_common_schema(payload)
+    if schema_problem is not None:
+        return None, schema_problem
+    payment_id, pid_problem = _scalar_field(payload, "payment_id", "paymentId")
+    if pid_problem is not None:
+        return None, pid_problem
+    tx_hash, tx_problem = _scalar_field(payload, "tx_hash", "transactionHash")
+    if tx_problem is not None:
+        return None, tx_problem
+    network = str(payload.get("network") or "")
+    asset = str(payload.get("asset") or "")
+    amount_usd = _amount(payload)
+    # F4: the claimant of a tx must sign the intent that binds them to it.
+    # Presence is enforced where the EIP-7702 receipt is otherwise accepted —
+    # a tx that never matched stays an ordinary 402, not a schema error.
+    payer, payer_problem = _scalar_field(payload, "payer")
+    if payer_problem is not None:
+        return None, payer_problem
+    intent_signature, intent_problem = _scalar_field(payload, "intent_signature", "intentSignature")
+    if intent_problem is not None:
+        return None, intent_problem
+    return (
+        _VerifyFields(payment_id, tx_hash, network, asset, amount_usd, payer, intent_signature),
+        None,
+    )
+
+
 @router.get("/payment")
 async def payment_challenge() -> JSONResponse:
     """402 challenge: advertise what this server accepts for a paid call."""
@@ -246,27 +290,16 @@ async def verify(request: Request) -> JSONResponse:
     if problem is not None:
         return problem
     assert payload is not None  # contract: problem is None iff payload is set
-    schema_problem = _validate_common_schema(payload)
-    if schema_problem is not None:
-        return schema_problem
-    payment_id, pid_problem = _scalar_field(payload, "payment_id", "paymentId")
-    if pid_problem is not None:
-        return pid_problem
-    tx_hash, tx_problem = _scalar_field(payload, "tx_hash", "transactionHash")
-    if tx_problem is not None:
-        return tx_problem
-    network = str(payload.get("network") or "")
-    asset = str(payload.get("asset") or "")
-    amount_usd = _amount(payload)
-    # F4: the claimant of a tx must sign the intent that binds them to it.
-    # Presence is enforced where the EIP-7702 receipt is otherwise accepted —
-    # a tx that never matched stays an ordinary 402, not a schema error.
-    payer, payer_problem = _scalar_field(payload, "payer")
-    if payer_problem is not None:
-        return payer_problem
-    intent_signature, intent_problem = _scalar_field(payload, "intent_signature", "intentSignature")
-    if intent_problem is not None:
-        return intent_problem
+    fields, problem = _extract_verify_fields(payload)
+    if problem is not None:
+        return problem
+    payment_id = fields.payment_id
+    tx_hash = fields.tx_hash
+    network = fields.network
+    asset = fields.asset
+    amount_usd = fields.amount_usd
+    payer = fields.payer
+    intent_signature = fields.intent_signature
 
     if not payment_id or not tx_hash:
         return _problem(
@@ -300,9 +333,7 @@ async def verify(request: Request) -> JSONResponse:
         network,
         asset,
         amount_usd,
-        caller_key=caller_key,
-        payer=payer,
-        intent_signature=intent_signature,
+        context=VerifyContext(caller_key=caller_key, payer=payer, intent_signature=intent_signature),
     )
 
     # Rate/spending-policy denial surfaced by the orchestrator -> RFC 7807 429.
