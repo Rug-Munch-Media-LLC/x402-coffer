@@ -293,6 +293,7 @@ async def verify(request: Request) -> JSONResponse:
     fields, problem = _extract_verify_fields(payload)
     if problem is not None:
         return problem
+    assert fields is not None  # contract: problem is None iff fields is set
     payment_id = fields.payment_id
     tx_hash = fields.tx_hash
     network = fields.network

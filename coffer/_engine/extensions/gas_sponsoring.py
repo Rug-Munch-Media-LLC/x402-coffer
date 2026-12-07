@@ -105,7 +105,7 @@ def _chain_id_for(network: str) -> int | None:
         except ValueError as exc:
             logger.warning("silent_failure_chain_id_for_1 handler=%s error=%s", "_chain_id_for", exc)
             return None
-            return None
+    return None
 
 
 @dataclass
