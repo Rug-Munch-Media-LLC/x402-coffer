@@ -13,13 +13,13 @@ that is exceeded fails CLOSED with a machine-readable reason.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from typing import Any
 
-import logging
 logger = logging.getLogger(__name__)
 
 

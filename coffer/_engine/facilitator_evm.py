@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from .evm_verify import _eip7702_verify
+from .intent import payment_intent_digest
 from .models import VerifyResult
 from .pricing import network_family, normalize_network_id
 from .replay import REPLAY_HTTP_STATUS
@@ -18,6 +19,58 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def _intent_proof_ok(
+    *,
+    payment_id: str,
+    tx_hash: str,
+    network_id: str,
+    asset: str,
+    amount_usd: float,
+    payer: str,
+    intent_signature: str,
+    on_chain_from: str,
+) -> tuple[bool, str]:
+    """Prove the claimant of this tx is its on-chain payer (F4).
+
+    A receipt proves money moved to us; it does not prove who is asking to be
+    served for it. The requester must sign the intent digest with the payer's
+    key AND the receipt's ``from`` must be that same payer. A watcher copying
+    someone else's tx hash can produce neither.
+    """
+    payer = (payer or "").strip()
+    on_chain_from = (on_chain_from or "").strip()
+    if not payer:
+        return False, "payer is required"
+    if not intent_signature:
+        return False, "intent_signature is required"
+    if not on_chain_from:
+        return False, "on-chain transaction sender unavailable"
+    if on_chain_from.lower() != payer.lower():
+        return False, f"claimed payer {payer} != on-chain tx from {on_chain_from}"
+    try:
+        from eth_keys import keys as eth_keys  # type: ignore[import-untyped]
+        from eth_keys.exceptions import BadSignature  # type: ignore[import-untyped]
+        from eth_utils.exceptions import ValidationError  # type: ignore[import-untyped]
+    except ImportError:
+        return False, "eth-keys is not installed"
+    try:
+        digest = payment_intent_digest(payment_id, tx_hash, network_id, asset, amount_usd)
+        raw = bytearray(bytes.fromhex(intent_signature.strip().removeprefix("0x")))
+        if len(raw) != 65:
+            return False, "intent_signature must be 65 bytes"
+        if raw[64] in (27, 28):
+            raw[64] -= 27  # eth_keys wants the recovery id {0,1}
+        elif raw[64] not in (0, 1):
+            return False, f"malformed intent_signature v byte: {raw[64]}"
+        signer = eth_keys.PublicKey.recover_from_msg_hash(digest, eth_keys.Signature(bytes(raw)))
+    except (ValueError, TypeError, BadSignature, ValidationError) as e:
+        return False, f"intent_signature is unverifiable: {e}"
+    recovered = signer.to_address().lower()
+    if recovered != payer.lower():
+        return False, f"intent signer {recovered} != payer {payer}"
+    return True, ""
+
+
 async def verify_self_hosted_evm(
     router: FacilitatorRouter,
     payment_id: str,
@@ -25,6 +78,8 @@ async def verify_self_hosted_evm(
     network_id: str,
     asset: str,
     amount_usd: float,
+    payer: str = "",
+    intent_signature: str = "",
 ) -> dict[str, Any]:
     """Self-hosted EVM verify: impl.verify + EIP-7702 receipt fallback."""
     impl = router._impl_for(network_id) or router._get_self_facilitator()
@@ -57,9 +112,32 @@ async def verify_self_hosted_evm(
     # EIP-7702 self-verify fallback for EVM chains (receipt + payTo check).
     eip = await _eip7702_verify(tx_hash, network_id, asset, amount_usd)
     if eip["verified"]:
+        # F4: the receipt proves the money moved, not that the caller is the
+        # payer. Only now — with an otherwise-accepted proof — demand the
+        # signed intent, so a tx that never matched still surfaces as a 402.
+        proof_ok, proof_reason = _intent_proof_ok(
+            payment_id=payment_id,
+            tx_hash=tx_hash,
+            network_id=network_id,
+            asset=asset,
+            amount_usd=amount_usd,
+            payer=payer,
+            intent_signature=intent_signature,
+            on_chain_from=str(eip.get("payer") or ""),
+        )
+        if not proof_ok:
+            return {
+                "verified": False,
+                "reason": f"payment intent not proven: {proof_reason}",
+                "settlement": eip.get("settlement"),
+                "facilitator": "self-hosted-eip7702",
+                "network": network_id,
+                "http_status": 400,
+            }
         eip["facilitator"] = "self-hosted-eip7702"
         eip["network"] = network_id
         eip["hex_reason"] = reason
+        eip["payer"] = str(eip.get("payer") or "").lower()
         return eip
     reason = f"{reason}; EIP-7702: {eip.get('reason', '')}"
 

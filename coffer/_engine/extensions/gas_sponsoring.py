@@ -106,6 +106,8 @@ def _chain_id_for(network: str) -> int | None:
             logger.warning("silent_failure_chain_id_for_1 handler=%s error=%s", "_chain_id_for", exc)
             return None
             return None
+
+
 @dataclass
 class GasSponsoringFacilitator:
     """Facilitator-side gas sponsoring with REAL EIP-2612 permit verification.

@@ -172,6 +172,10 @@ async def _eip7702_verify(tx_hash: str, network: str, asset: str, amount_usd: fl
                     "reason": "",
                     "settlement": receipt,
                     "facilitator": "eip-7702",
+                    # The receipt proves money moved; it says nothing about WHO
+                    # is claiming it. The caller binds the claim to this sender
+                    # (F4: tx.from must equal the intent-signed payer).
+                    "payer": str(tx.get("from") or ""),
                 }
         except (httpx.HTTPError, httpx.RequestError) as e:
             last_error = e

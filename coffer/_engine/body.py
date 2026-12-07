@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from typing import Any
 
+from .evm_verify import EIP7702_RPC
 from .models import SUPPORTED_ASSETS, SUPPORTED_NETWORKS, flatten_supported_assets
 from .service import (
     X402_NETWORK_WALLETS,
@@ -25,7 +27,6 @@ from .service import (
     resolve_price_usd,
 )
 
-import logging
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -156,6 +157,21 @@ def _option(
     }
 
 
+def _advertisable(network: str) -> bool:
+    """True when this network has a real verification path (F5).
+
+    Advertising a network whose verifier does not exist is a lie the merchant
+    pays for: the client moves funds and the verify call then dies with
+    ``No EIP-7702 RPC for ...``. EVM networks verify through EIP-7702, so they
+    are advertisable only with an RPC entry (``EIP7702_RPC``, env-overridable);
+    Solana and TRON have their own verifiers and stay advertisable.
+    """
+    caip2 = normalize_network_id(network)
+    if not caip2.startswith("eip155:"):
+        return True
+    return caip2 in EIP7702_RPC
+
+
 def build_multi_asset_accepts(
     operation: str,
     resource: str = "",
@@ -165,7 +181,8 @@ def build_multi_asset_accepts(
 
     Only networks with a configured receiving wallet are advertised, and only
     assets that can be quoted + verified honestly (mirrors x402-py
-    ``build_multi_asset_accepts`` skip rules).
+    ``build_multi_asset_accepts`` skip rules). An EVM network with no EIP-7702
+    RPC entry is skipped too — an unverifiable option is never offered (F5).
     """
     if not description:
         description = _operation_description(operation)
@@ -173,6 +190,9 @@ def build_multi_asset_accepts(
     for caip2, assets in SUPPORTED_ASSETS.items():
         if not _pay_to_address(caip2):
             # Only advertise networks we have a receiving wallet for.
+            continue
+        if not _advertisable(caip2):
+            # Only advertise networks whose verification path actually exists.
             continue
         for asset, entry in assets.items():
             option = _option(

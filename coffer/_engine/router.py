@@ -31,6 +31,7 @@ registered per-network facilitators and the replay-nonce store are shared.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
@@ -58,7 +59,6 @@ from .service import (
 )
 from .store import validate_payment_id
 
-import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/x402", tags=["x402"])
@@ -204,6 +204,8 @@ def _amount(payload: dict[str, Any]) -> float | None:
     except (TypeError, ValueError) as exc:
         logger.warning("silent_failure_amount_1 handler=%s error=%s", "_amount", exc)
         return None
+
+
 def _reject_amount(message: str) -> JSONResponse:
     """400 problem for an invalid/under-minimum client amount on the wire path."""
     return _problem(
@@ -256,6 +258,15 @@ async def verify(request: Request) -> JSONResponse:
     network = str(payload.get("network") or "")
     asset = str(payload.get("asset") or "")
     amount_usd = _amount(payload)
+    # F4: the claimant of a tx must sign the intent that binds them to it.
+    # Presence is enforced where the EIP-7702 receipt is otherwise accepted —
+    # a tx that never matched stays an ordinary 402, not a schema error.
+    payer, payer_problem = _scalar_field(payload, "payer")
+    if payer_problem is not None:
+        return payer_problem
+    intent_signature, intent_problem = _scalar_field(payload, "intent_signature", "intentSignature")
+    if intent_problem is not None:
+        return intent_problem
 
     if not payment_id or not tx_hash:
         return _problem(
@@ -290,6 +301,8 @@ async def verify(request: Request) -> JSONResponse:
         asset,
         amount_usd,
         caller_key=caller_key,
+        payer=payer,
+        intent_signature=intent_signature,
     )
 
     # Rate/spending-policy denial surfaced by the orchestrator -> RFC 7807 429.
@@ -512,6 +525,8 @@ def _int_or_none(value: Any) -> int | None:
     except (TypeError, ValueError) as exc:
         logger.warning("silent_failure_int_or_none_2 handler=%s error=%s", "_int_or_none", exc)
         return None
+
+
 # Audit #61: the payer wallet used for attribution must NEVER come from the
 # client-asserted payload (``payload["payer"]`` is trivially spoofable). It is
 # taken from a TRUSTED PROXY header set only, and only when the deployment

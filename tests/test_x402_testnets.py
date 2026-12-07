@@ -42,11 +42,20 @@ def test_v2_body_can_advertise_testnet_options() -> None:
 
 
 def test_v1_body_advertises_testnet_when_priced() -> None:
-    """With the default pricing table, testnet USDC behaves like mainnet rows."""
+    """A testnet is advertised only once its EIP-7702 RPC exists (F5).
+
+    Priceability alone is not enough: with no verifier the option can never
+    settle, so an unconfigured testnet must be absent rather than broken.
+    """
     from coffer._engine.body import build_payment_required
+    from coffer._engine.evm_verify import EIP7702_RPC
 
     body = build_payment_required("op", multi_asset=True)
     nets = {o["network"] for o in body["accepts"]}
-    if X402_NETWORK_WALLETS.get("eip155:11155111"):
-        # With a wallet configured, priced testnet USDC is advertised like mainnet rows.
-        assert "eip155:11155111" in nets
+    for testnet in TESTNETS:
+        if not X402_NETWORK_WALLETS.get(testnet):
+            continue
+        if testnet in EIP7702_RPC:
+            assert testnet in nets
+        else:
+            assert testnet not in nets

@@ -151,6 +151,8 @@ async def verify(
     asset: str,
     amount_usd: float,
     caller_key: str = "",
+    payer: str = "",
+    intent_signature: str = "",
 ) -> dict[str, Any]:
     """Verify a payment with the best available facilitator.
 
@@ -158,7 +160,9 @@ async def verify(
     Replay-protected: a successfully-verified tx_hash is burned (SETNX,
     24h TTL) and cannot be reused. When ``caller_key`` is supplied the
     RateLimiter + SpendingPolicy are enforced before any dispatch (policy
-    denials return ``http_status`` 429 + ``retry_after``).
+    denials return ``http_status`` 429 + ``retry_after``). ``payer`` +
+    ``intent_signature`` bind the claim to the on-chain sender on the
+    EIP-7702 path (F4).
     """
     network_id = normalize_network_id(network)
 
@@ -233,7 +237,16 @@ async def verify(
 
     # Self-hosted / custom impl path (default).
     if router.self_hosted or router._impl_for(network_id) is not None:
-        result = await _verify_self_hosted(router, payment_id, tx_hash, network_id, asset, amount_usd)
+        result = await _verify_self_hosted(
+            router,
+            payment_id,
+            tx_hash,
+            network_id,
+            asset,
+            amount_usd,
+            payer=payer,
+            intent_signature=intent_signature,
+        )
         if result.get("verified"):
             ok, reason = await router._enforce_replay(tx_hash, network_id)
             if not ok:
@@ -279,10 +292,21 @@ async def _verify_self_hosted(
     network_id: str,
     asset: str,
     amount_usd: float,
+    payer: str = "",
+    intent_signature: str = "",
 ) -> dict[str, Any]:
     """Dispatch self-hosted verify to the chain-family module."""
     if is_evm_network(network_id):
-        return await verify_self_hosted_evm(router, payment_id, tx_hash, network_id, asset, amount_usd)
+        return await verify_self_hosted_evm(
+            router,
+            payment_id,
+            tx_hash,
+            network_id,
+            asset,
+            amount_usd,
+            payer=payer,
+            intent_signature=intent_signature,
+        )
     if network_family(network_id) == "solana":
         return await verify_solana_payment(payment_id, tx_hash, network_id, asset, amount_usd)
     return {

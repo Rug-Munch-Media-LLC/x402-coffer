@@ -151,10 +151,20 @@ class FacilitatorRouter:
         asset: str,
         amount_usd: float,
         caller_key: str = "",
+        payer: str = "",
+        intent_signature: str = "",
     ) -> dict[str, Any]:
         """Verify a payment with the best available facilitator."""
         return await _verify_impl(
-            self, payment_id, tx_hash, network, asset, amount_usd, caller_key=caller_key
+            self,
+            payment_id,
+            tx_hash,
+            network,
+            asset,
+            amount_usd,
+            caller_key=caller_key,
+            payer=payer,
+            intent_signature=intent_signature,
         )
 
     async def settle(

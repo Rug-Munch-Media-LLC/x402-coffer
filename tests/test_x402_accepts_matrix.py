@@ -29,6 +29,7 @@ import pytest
 from conftest import X402E2EHarness
 
 from coffer._engine.assets import normalize_caip2_network
+from coffer._engine.evm_verify import EIP7702_RPC
 from coffer._engine.models import flatten_supported_assets
 
 # The operation every option below is quoted for (0.01 USD flat).
@@ -68,6 +69,12 @@ def test_every_supported_asset_yields_valid_or_honestly_absent_option(row: dict[
         expected = None
 
     entry = _offered_prices().get((caip2, asset))
+    # F5: an EVM network with no EIP-7702 RPC entry has no verification path,
+    # so the honest surface omits it — advertising it would sell an option that
+    # dies with "No EIP-7702 RPC for ..." after the client has already paid.
+    if caip2.startswith("eip155:") and caip2 not in EIP7702_RPC:
+        assert entry is None, f"{caip2} has no EIP-7702 RPC entry but was advertised: {entry}"
+        return
     if expected is None:
         # Non-verifiable asset (e.g. Solana USDT has no SPL verifier): it MUST
         # stay OUT of accepts[] — never a broken, unpayable option.

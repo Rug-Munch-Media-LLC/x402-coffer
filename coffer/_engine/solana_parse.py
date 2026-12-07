@@ -7,12 +7,12 @@ ownership, amounts and timestamps. No RPC, no I/O.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
 from .solana_constants import SPL_TOKEN_PROGRAM_ID, VERIFIABLE_TYPES
 
-import logging
 logger = logging.getLogger(__name__)
 
 
