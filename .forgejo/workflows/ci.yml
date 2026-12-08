@@ -215,9 +215,17 @@ jobs:
       - name: Trivy filesystem scan
         # Binary install: runner action-clone cache is flaky (partial clones
         # -> ref-not-found); master tag is unstable. Same scan, no action.
+        # --cache-dir: the CI runner mounts trivy's default cache path
+        # (/root/.cache/trivy) read-only. Once the vulnerability DB baked into
+        # that cache expires, trivy re-downloads it and dies with
+        #   open /root/.cache/trivy/db/trivy.db: read-only file system
+        # so the scan never runs and the required `security` check fails
+        # (measured 2026-12-07: gitleaks clean, bandit clean, trivy FATAL).
+        # A writable per-job cache dir keeps the identical scan, severity and
+        # exit code; only the DB cache location moves.
         run: |
           curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
-          trivy fs --severity HIGH,CRITICAL --exit-code 1 .
+          trivy fs --cache-dir /tmp/trivy-cache --severity HIGH,CRITICAL --exit-code 1 .
 
   # ── Supply chain & boundaries (2026-08-21 hardening) ────────
   supply-chain:
