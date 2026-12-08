@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- F1: EIP-3009 settle calldata now encodes `v` as 27/28 (`ecrecover`); local
+  verification still normalises to 0/1 (`eth_keys`).
+- F2: the client builds and signs the verify body before broadcasting anything.
+- F4: payment claims are bound to the on-chain payer by a signed intent.
+- F5: challenges advertise only networks with a reachable verifier.
+- F3 confirmed intentional: `value >= required` (overpayment verifies).
+- Documented the real supported-network/asset matrix in `docs/SUPPORTED-NETWORKS.md`.
+
+### Credits
+- Thanks to **0xSCSamurai (dappconsulting)** for the private, responsible report
+  that drove F1/F2/F4/F5.
+
 ## [2026-09-05]
 
 ### Changed

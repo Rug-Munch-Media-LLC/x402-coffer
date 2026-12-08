@@ -36,6 +36,9 @@ one answer covers the process, the settings and the receipt store.
 A metered request without a payment header returns 402 with the accepted schemes
 and prices — that is a successful call, not an error.
 
+For the exact networks and assets the server can actually verify (and which
+ones are catalogue-only), see [Supported networks and assets](docs/SUPPORTED-NETWORKS.md).
+
 ## What it needs
 
 | Component | Role | Where it comes from |

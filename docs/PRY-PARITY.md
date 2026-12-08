@@ -23,7 +23,7 @@
 | replay / nonce store | yes — `x402/handler_state*.py`, `x402_middleware/internal_replay_store.py` | yes — `replay.py` (Redis SETNX, in-memory fallback) | none |
 | refund / void semantics | `void_payment` + ledger settlement reversal | `void_payment` (`verify_handler.py` L245); no ledger reversal row | **partial** — released reservations only (see #3) |
 | server attestation of the challenge | yes — `scheme/attestation.py`, `scheme/digest.py` (keccak256 ECDSA, freshness window) | **none** — challenge body unsigned | **ported** → `attestation.py` |
-| multi-network `exact` scheme | Base/Eth/Arb/Op/Polygon/Solana/TRON | same (`assets.py`) + Base Sepolia / Eth Sepolia | none |
+| multi-network `exact` scheme | catalogue + verifier-gated advert (`has_verification_path`) | catalogue + verifier-gated advert (`_advertisable`) | none — both advertise only networks with a reachable verifier (F5) |
 | batch settlement | yes — `x402/batch/*` | yes — `_engine/batch.py` | none |
 | metrics | yes — `x402/metrics.py` | yes — `_engine/observability.py` | none |
 
