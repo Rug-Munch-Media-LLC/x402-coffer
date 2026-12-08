@@ -17,8 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documented the real supported-network/asset matrix in `docs/SUPPORTED-NETWORKS.md`.
 
 ### Credits
-- Thanks to **0xSCSamurai (dappconsulting)** for the private, responsible report
-  that drove F1/F2/F4/F5.
+- A genuine thank-you to **0xSCSamurai (dappconsulting)**. He used our free,
+  no-cost local dry-run/tip setup to pin commit `b24c069` and reproduce the
+  findings on his own machines with no hosted deployment and no real-user funds.
+  His report was precise, severity-honest (he downgraded F2 from Critical to
+  High and flagged F3 as intended behaviour), and came with concrete suggested
+  directions — exactly how a researcher helps a project get better. Thanks for
+  the tip and for building with us.
+- Report bugs the same way: use the private channel in [SECURITY.md](SECURITY.md)
+  (or a Security Advisory), never a public issue for a live vulnerability.
+  Include the pinned commit, affected paths, reproduction steps and a PoC.
+  Community members can also contribute fixes through [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## [2026-09-05]
 
