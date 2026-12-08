@@ -129,7 +129,7 @@ def attest_payment_required(
     accepts = body.get("accepts")
     if not isinstance(accepts, list) or not accepts:
         raise ValueError("payment-required body has no accepts to attest")
-    stamped: list[dict[str, Any]] = []
+    stamped: list[Mapping[str, Any]] = []
     for accept in accepts:
         if not isinstance(accept, dict):
             raise TypeError("accept must be an object")

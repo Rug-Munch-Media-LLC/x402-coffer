@@ -3,6 +3,7 @@
 # --- self_facilitator.py: self-hosted EIP-3009 SelfFacilitator ---
 from __future__ import annotations
 
+import logging
 import math
 import os
 from typing import Any
@@ -18,7 +19,6 @@ from .facilitator_config import (
 from .models import VerifyResult
 from .pricing import asset_to_atomic, normalize_network_id, resolve_asset_entry
 
-import logging
 logger = logging.getLogger(__name__)
 
 # ── Self-hosted EIP-3009 SelfFacilitator ─────────────────────────────────────
@@ -375,7 +375,21 @@ class SelfFacilitator:
         )[:4]
         sig_hex = str(auth.get("signature") or "").removeprefix("0x")
         raw = bytes.fromhex(sig_hex)
-        v = ((raw[64] - 27) if raw[64] in (27, 28) else raw[64]).to_bytes(32, "big")
+        # Circle's FiatTokenV2 feeds ``v`` straight to ``ecrecover``, which
+        # accepts ONLY 27/28 — a 0/1 recovery id returns address(0) and the
+        # require() reverts, so every settle would fail. (The local EIP-3009
+        # VERIFY path normalizes the other way, to {0,1}, because eth_keys
+        # wants a recovery id; the two contexts differ on purpose.)
+        if len(raw) != 65:
+            raise ValueError("EIP-3009 signature must be 65 bytes")
+        v_raw = raw[64]
+        if v_raw in (0, 1):
+            v_val = v_raw + 27
+        elif v_raw in (27, 28):
+            v_val = v_raw
+        else:
+            raise ValueError(f"malformed EIP-3009 signature v byte: {v_raw}")
+        v = v_val.to_bytes(32, "big")
         calldata = (
             selector
             + enc_addr(str(auth["from"]))

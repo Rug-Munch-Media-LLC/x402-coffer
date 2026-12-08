@@ -13,20 +13,38 @@ ERC20_ASSETS: dict[str, dict[str, str]] = {
     "eip155:137": {"USDC": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"},
 }
 
+# Canonical decimals per (network, asset). A FALLBACK only: the server's offer
+# carries ``extra.decimals`` and that is authoritative; this table exists so a
+# bare offer can still be priced, and so no asset is assumed to have 6.
+ERC20_DECIMALS: dict[str, dict[str, int]] = {
+    "eip155:8453": {"USDC": 6, "USDT": 6, "WETH": 18},
+    "eip155:1": {"USDC": 6, "USDT": 6, "WETH": 18},
+    "eip155:42161": {"USDC": 6, "USDT": 6, "WETH": 18, "ARB": 18},
+    "eip155:10": {"USDC": 6, "USDT": 6, "WETH": 18},
+    "eip155:137": {"USDC": 6, "USDT": 6, "WETH": 18},
+    "eip155:84532": {"USDC": 6},
+    "eip155:11155111": {"USDC": 6},
+}
+
 
 def erc20_asset_address(asset: str, network: str) -> str | None:
     """Canonical ERC-20 contract for ``(asset, network)`` — None if unknown."""
     return ERC20_ASSETS.get(network.lower(), {}).get(asset.upper())
 
 
-def encode_erc20_transfer(recipient: str, amount_atomic: int) -> str:
+def _erc20_asset_decimals(asset: str, network: str) -> int | None:
+    """Canonical decimals for ``(asset, network)`` — None if unknown."""
+    return ERC20_DECIMALS.get(network.lower(), {}).get(asset.upper())
+
+
+def _encode_erc20_transfer(recipient: str, amount_atomic: int) -> str:
     """ABI-encode ``transfer(address,uint256)`` arguments (selector added by caller)."""
     addr = recipient.lower().replace("0x", "").rjust(64, "0")
     amount = format(amount_atomic, "064x")
     return addr + amount
 
 
-def decode_option_extra(option: dict[str, Any]) -> dict[str, Any]:
+def _decode_option_extra(option: dict[str, Any]) -> dict[str, Any]:
     """Read ``extra`` from an accepts[] option defensively."""
     extra = option.get("extra")
     return extra if isinstance(extra, dict) else {}

@@ -31,8 +31,9 @@ registered per-network facilitators and the replay-nonce store are shared.
 from __future__ import annotations
 
 import json
+import logging
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -49,6 +50,7 @@ from .middleware import (
     payment_required_body,
     payment_required_headers,
 )
+from .payment_claim import VerifyContext
 from .reconciliation import reconcile_invoice
 from .service import (
     REPLAY_HTTP_STATUS,
@@ -58,7 +60,6 @@ from .service import (
 )
 from .store import validate_payment_id
 
-import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/x402", tags=["x402"])
@@ -204,6 +205,8 @@ def _amount(payload: dict[str, Any]) -> float | None:
     except (TypeError, ValueError) as exc:
         logger.warning("silent_failure_amount_1 handler=%s error=%s", "_amount", exc)
         return None
+
+
 def _reject_amount(message: str) -> JSONResponse:
     """400 problem for an invalid/under-minimum client amount on the wire path."""
     return _problem(
@@ -231,6 +234,49 @@ def _validate_common_schema(payload: dict[str, Any]) -> JSONResponse | None:
     return None
 
 
+class _VerifyFields(NamedTuple):
+    """The scalars a /verify call needs, pulled out in one validated pass."""
+
+    payment_id: str
+    tx_hash: str
+    network: str
+    asset: str
+    amount_usd: float | None
+    payer: str
+    intent_signature: str
+
+
+def _extract_verify_fields(
+    payload: dict[str, Any],
+) -> tuple[_VerifyFields | None, JSONResponse | None]:
+    """Validate and pull the /verify scalars, first failure wins (original order)."""
+    schema_problem = _validate_common_schema(payload)
+    if schema_problem is not None:
+        return None, schema_problem
+    payment_id, pid_problem = _scalar_field(payload, "payment_id", "paymentId")
+    if pid_problem is not None:
+        return None, pid_problem
+    tx_hash, tx_problem = _scalar_field(payload, "tx_hash", "transactionHash")
+    if tx_problem is not None:
+        return None, tx_problem
+    network = str(payload.get("network") or "")
+    asset = str(payload.get("asset") or "")
+    amount_usd = _amount(payload)
+    # F4: the claimant of a tx must sign the intent that binds them to it.
+    # Presence is enforced where the EIP-7702 receipt is otherwise accepted —
+    # a tx that never matched stays an ordinary 402, not a schema error.
+    payer, payer_problem = _scalar_field(payload, "payer")
+    if payer_problem is not None:
+        return None, payer_problem
+    intent_signature, intent_problem = _scalar_field(payload, "intent_signature", "intentSignature")
+    if intent_problem is not None:
+        return None, intent_problem
+    return (
+        _VerifyFields(payment_id, tx_hash, network, asset, amount_usd, payer, intent_signature),
+        None,
+    )
+
+
 @router.get("/payment")
 async def payment_challenge() -> JSONResponse:
     """402 challenge: advertise what this server accepts for a paid call."""
@@ -244,52 +290,24 @@ async def verify(request: Request) -> JSONResponse:
     if problem is not None:
         return problem
     assert payload is not None  # contract: problem is None iff payload is set
-    schema_problem = _validate_common_schema(payload)
-    if schema_problem is not None:
-        return schema_problem
-    payment_id, pid_problem = _scalar_field(payload, "payment_id", "paymentId")
-    if pid_problem is not None:
-        return pid_problem
-    tx_hash, tx_problem = _scalar_field(payload, "tx_hash", "transactionHash")
-    if tx_problem is not None:
-        return tx_problem
-    network = str(payload.get("network") or "")
-    asset = str(payload.get("asset") or "")
-    amount_usd = _amount(payload)
 
-    if not payment_id or not tx_hash:
-        return _problem(
-            400,
-            "missing-fields",
-            "payment_id and tx_hash are required",
-            extra={"x402Version": 1},
-        )
-
-    # Payment-id format/length (audit): reject oversized/malformed ids BEFORE
-    # any delegation — they must never reach the store, Redis or the ledger.
-    pid_err = validate_payment_id(payment_id)
-    if pid_err:
-        return _problem(400, "invalid-payment-id", pid_err, extra={"x402Version": 1})
-
-    # C1/H1: never verify a zero, negative or MISSING amount (an absent amount
-    # must not default to a valid zero), and never let the client assert an
-    # amount below the gated operation's server-authoritative price. Both are
-    # hard HTTP 400s — nothing is delegated to a facilitator.
-    if amount_usd is None or amount_usd <= 0:
-        return _reject_amount("amount_usd must be a positive number (missing/zero/negative rejected)")
-    if network or asset:
-        ok, reason = validate_client_amount(GATE_OPERATION, amount_usd, asset, network)
-        if not ok:
-            return _reject_amount(f"amount_usd rejected: {reason}")
+    problem, fields = _verify_preflight(payload)
+    if problem is not None:
+        return problem
+    assert fields is not None  # contract: problem is None iff fields is set
+    amount_usd = fields.amount_usd
+    assert amount_usd is not None  # contract: preflight rejects a missing/non-positive amount
 
     caller_key = caller_key_from_request(request)
     result = await get_facilitator_router().verify(
-        payment_id,
-        tx_hash,
-        network,
-        asset,
+        fields.payment_id,
+        fields.tx_hash,
+        fields.network,
+        fields.asset,
         amount_usd,
-        caller_key=caller_key,
+        context=VerifyContext(
+            caller_key=caller_key, payer=fields.payer, intent_signature=fields.intent_signature
+        ),
     )
 
     # Rate/spending-policy denial surfaced by the orchestrator -> RFC 7807 429.
@@ -301,62 +319,133 @@ async def verify(request: Request) -> JSONResponse:
     # Agent-identity attribution (W6): optional declared identity, recorded
     # only for VERIFIED payments — attribution bookkeeping, never authz.
     if result.get("verified"):
-        try:
-            from coffer._engine.extensions.agent_identity import (
-                extract_agent_identity,
-                get_agent_registry,
-            )
+        _record_agent_attribution(request, payload, result)
 
-            identity = extract_agent_identity(payload)
-            payer = _trusted_payer(request, result)
-            if payer:
-                get_agent_registry().record_payment(
-                    wallet=payer,
-                    identity=identity,
-                    amount_atomic=int(result.get("amount_atomic", 0) or 0),
-                )
-        except Exception:  # noqa: BLE001, S110 — attribution never breaks verification
-            pass
+    return _verify_outcome(result, fields, amount_usd, caller_key)
 
-    if not result.get("verified"):
-        body = payment_required_body(operation="api_access")
-        headers = payment_required_headers(body)
-        # Replay of an already-used tx_hash maps to 410 Gone (contract G2/G8);
-        # every other failure re-offers the 402 acceptance surface.
-        status = int(result.get("http_status") or 402)
-        return JSONResponse(
-            status_code=status,
-            content={
-                "x402Version": 1,
-                "error": result.get("reason", "payment verification failed"),
-                **body,
-            },
-            headers=headers,
+
+def _verify_preflight(payload: dict[str, Any]) -> tuple[JSONResponse | None, _VerifyFields | None]:
+    """Validate a /verify payload before anything is delegated; first failure wins."""
+    fields, problem = _extract_verify_fields(payload)
+    if problem is not None:
+        return problem, None
+    assert fields is not None  # contract: problem is None iff fields is set
+    problem = _verify_required_fields(fields)
+    if problem is not None:
+        return problem, None
+    problem = _verify_amount_fields(fields)
+    if problem is not None:
+        return problem, None
+    return None, fields
+
+
+def _verify_required_fields(fields: _VerifyFields) -> JSONResponse | None:
+    """Presence and format of the two scalars that name the payment."""
+    if not fields.payment_id or not fields.tx_hash:
+        return _problem(
+            400,
+            "missing-fields",
+            "payment_id and tx_hash are required",
+            extra={"x402Version": 1},
+        )
+    # Payment-id format/length (audit): reject oversized/malformed ids BEFORE
+    # any delegation — they must never reach the store, Redis or the ledger.
+    pid_err = validate_payment_id(fields.payment_id)
+    if pid_err:
+        return _problem(400, "invalid-payment-id", pid_err, extra={"x402Version": 1})
+    return None
+
+
+def _verify_amount_fields(fields: _VerifyFields) -> JSONResponse | None:
+    """C1/H1: never verify a zero, negative or MISSING amount (an absent amount
+    must not default to a valid zero), and never let the client assert an amount
+    below the gated operation's server-authoritative price. Both are hard HTTP
+    400s — nothing is delegated to a facilitator."""
+    amount_usd = fields.amount_usd
+    if amount_usd is None or amount_usd <= 0:
+        return _reject_amount("amount_usd must be a positive number (missing/zero/negative rejected)")
+    if fields.network or fields.asset:
+        ok, reason = validate_client_amount(GATE_OPERATION, amount_usd, fields.asset, fields.network)
+        if not ok:
+            return _reject_amount(f"amount_usd rejected: {reason}")
+    return None
+
+
+def _record_agent_attribution(request: Request, payload: dict[str, Any], result: dict[str, Any]) -> None:
+    """W6: record a declared agent identity for a VERIFIED payment (bookkeeping,
+    never authz). Any failure here is swallowed — attribution never breaks verification."""
+    try:
+        from coffer._engine.extensions.agent_identity import (
+            extract_agent_identity,
+            get_agent_registry,
         )
 
+        identity = extract_agent_identity(payload)
+        payer = _trusted_payer(request, result)
+        if payer:
+            get_agent_registry().record_payment(
+                wallet=payer,
+                identity=identity,
+                amount_atomic=int(result.get("amount_atomic", 0) or 0),
+            )
+    except Exception:  # noqa: BLE001, S110 — attribution never breaks verification
+        pass
+
+
+def _verify_failure_response(result: dict[str, Any]) -> JSONResponse:
+    """Re-offer the 402 acceptance surface for a payment that did not verify."""
+    body = payment_required_body(operation="api_access")
+    headers = payment_required_headers(body)
+    # Replay of an already-used tx_hash maps to 410 Gone (contract G2/G8);
+    # every other failure re-offers the 402 acceptance surface.
+    status = int(result.get("http_status") or 402)
+    return JSONResponse(
+        status_code=status,
+        content={
+            "x402Version": 1,
+            "error": result.get("reason", "payment verification failed"),
+            **body,
+        },
+        headers=headers,
+    )
+
+
+def _record_verified_payment(
+    result: dict[str, Any], fields: _VerifyFields, amount_usd: float, caller_key: str
+) -> None:
+    """Persist a verified payment so a repeat verify/settle can reconcile against it."""
     _get_store().record(
-        payment_id=payment_id,
+        payment_id=fields.payment_id,
         caller_key=caller_key,
-        tx_hash=tx_hash,
-        network=network or str(result.get("network") or ""),
-        asset=asset or str(result.get("asset") or ""),
+        tx_hash=fields.tx_hash,
+        network=fields.network or str(result.get("network") or ""),
+        asset=fields.asset or str(result.get("asset") or ""),
         amount_usd=float(result.get("amount_usd") or amount_usd),
         facilitator=str(result.get("facilitator") or ""),
         verified=True,
     )
+
+
+def _verify_outcome(
+    result: dict[str, Any], fields: _VerifyFields, amount_usd: float, caller_key: str
+) -> JSONResponse:
+    """Record and answer a verified payment, or re-offer the 402 surface for a failed one."""
+    if not result.get("verified"):
+        return _verify_failure_response(result)
+    _record_verified_payment(result, fields, amount_usd, caller_key)
     return JSONResponse(
         content={
             "verified": True,
             "reason": result.get("reason", ""),
             "facilitator": result.get("facilitator", ""),
-            "payment_id": payment_id,
-            "transaction": tx_hash,
-            "network": network or result.get("network", ""),
-            "asset": asset or result.get("asset", ""),
+            "payment_id": fields.payment_id,
+            "transaction": fields.tx_hash,
+            "network": fields.network or result.get("network", ""),
+            "asset": fields.asset or result.get("asset", ""),
             "amount_atomic": result.get("amount_atomic", ""),
             "signer": result.get("signer", ""),
             "settlement": result.get("settlement"),
-            "replay": {"header": HEADER_X_PAYMENT_ID, "value": payment_id},
+            "replay": {"header": HEADER_X_PAYMENT_ID, "value": fields.payment_id},
         }
     )
 
@@ -512,6 +601,8 @@ def _int_or_none(value: Any) -> int | None:
     except (TypeError, ValueError) as exc:
         logger.warning("silent_failure_int_or_none_2 handler=%s error=%s", "_int_or_none", exc)
         return None
+
+
 # Audit #61: the payer wallet used for attribution must NEVER come from the
 # client-asserted payload (``payload["payer"]`` is trivially spoofable). It is
 # taken from a TRUSTED PROXY header set only, and only when the deployment

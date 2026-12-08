@@ -20,6 +20,7 @@ from .facilitator_config import (
 from .facilitator_health import FacilitatorHealth
 from .facilitator_orchestration import settle as _settle_impl
 from .facilitator_orchestration import verify as _verify_impl
+from .payment_claim import PaymentClaim, VerifyContext
 from .pricing import network_family, normalize_network_id
 from .replay_redis import create_replay_store
 from .self_facilitator import SelfFacilitator
@@ -150,12 +151,25 @@ class FacilitatorRouter:
         network: str,
         asset: str,
         amount_usd: float,
-        caller_key: str = "",
+        context: VerifyContext | None = None,
     ) -> dict[str, Any]:
-        """Verify a payment with the best available facilitator."""
-        return await _verify_impl(
-            self, payment_id, tx_hash, network, asset, amount_usd, caller_key=caller_key
+        """Verify a payment with the best available facilitator.
+
+        ``context`` bundles the optional caller-key + F4 intent-binding fields,
+        so the signature stays small while the request carries every scalar.
+        """
+        ctx = context or VerifyContext()
+        claim = PaymentClaim(
+            payment_id,
+            tx_hash,
+            network,
+            asset,
+            amount_usd,
+            ctx.caller_key,
+            ctx.payer,
+            ctx.intent_signature,
         )
+        return await _verify_impl(self, claim)
 
     async def settle(
         self,

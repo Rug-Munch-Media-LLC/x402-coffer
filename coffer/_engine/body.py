@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from typing import Any
 
+from .evm_verify import EIP7702_RPC
 from .models import SUPPORTED_ASSETS, SUPPORTED_NETWORKS, flatten_supported_assets
 from .service import (
     X402_NETWORK_WALLETS,
@@ -25,7 +27,6 @@ from .service import (
     resolve_price_usd,
 )
 
-import logging
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -156,23 +157,30 @@ def _option(
     }
 
 
-def build_multi_asset_accepts(
-    operation: str,
-    resource: str = "",
-    description: str = "",
-) -> list[dict[str, Any]]:
-    """Multi-asset ``accepts[]`` covering every quotable (network, asset).
+def _advertisable(network: str) -> bool:
+    """True when this network has a real verification path (F5).
 
-    Only networks with a configured receiving wallet are advertised, and only
-    assets that can be quoted + verified honestly (mirrors x402-py
-    ``build_multi_asset_accepts`` skip rules).
+    Advertising a network whose verifier does not exist is a lie the merchant
+    pays for: the client moves funds and the verify call then dies with
+    ``No EIP-7702 RPC for ...``. EVM networks verify through EIP-7702, so they
+    are advertisable only with an RPC entry (``EIP7702_RPC``, env-overridable);
+    Solana and TRON have their own verifiers and stay advertisable.
     """
-    if not description:
-        description = _operation_description(operation)
+    caip2 = normalize_network_id(network)
+    if not caip2.startswith("eip155:"):
+        return True
+    return caip2 in EIP7702_RPC
+
+
+def _collect_accepts(operation: str, resource: str, description: str) -> list[dict[str, Any]]:
+    """Every quotable, advertisable (network, asset) option for ``operation``."""
     accepts: list[dict[str, Any]] = []
     for caip2, assets in SUPPORTED_ASSETS.items():
         if not _pay_to_address(caip2):
             # Only advertise networks we have a receiving wallet for.
+            continue
+        if not _advertisable(caip2):
+            # Only advertise networks whose verification path actually exists.
             continue
         for asset, entry in assets.items():
             option = _option(
@@ -185,18 +193,40 @@ def build_multi_asset_accepts(
             )
             if option is not None:
                 accepts.append(option)
+    return accepts
+
+
+def _fallback_accepts(operation: str, resource: str, description: str) -> list[dict[str, Any]]:
+    """The single Base/USDC option used when nothing else is advertisable."""
+    base = normalize_network_id("base")
+    fallback = _option(
+        operation=operation,
+        resource=resource,
+        description=description,
+        caip2=base,
+        asset="USDC",
+        entry=SUPPORTED_ASSETS[base]["USDC"],
+    )
+    return [fallback] if fallback is not None else []
+
+
+def build_multi_asset_accepts(
+    operation: str,
+    resource: str = "",
+    description: str = "",
+) -> list[dict[str, Any]]:
+    """Multi-asset ``accepts[]`` covering every quotable (network, asset).
+
+    Only networks with a configured receiving wallet are advertised, and only
+    assets that can be quoted + verified honestly (mirrors x402-py
+    ``build_multi_asset_accepts`` skip rules). An EVM network with no EIP-7702
+    RPC entry is skipped too — an unverifiable option is never offered (F5).
+    """
+    if not description:
+        description = _operation_description(operation)
+    accepts = _collect_accepts(operation, resource, description)
     if not accepts:
-        base = normalize_network_id("base")
-        fallback = _option(
-            operation=operation,
-            resource=resource,
-            description=description,
-            caip2=base,
-            asset="USDC",
-            entry=SUPPORTED_ASSETS[base]["USDC"],
-        )
-        if fallback is not None:
-            accepts.append(fallback)
+        accepts = _fallback_accepts(operation, resource, description)
     return accepts
 
 
